@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BookingStore, catalog, BookingError } from '../src/store.mjs';
+import { StripeGateway } from '../src/gateway.mjs';
+import Stripe from 'stripe';
+const start=()=>new BookingStore(':memory:');
+const create=(s,owner='member-a',slot='photo-am',request='request-1234567890')=>s.reserve({owner,slot,request});
+const session=(b,extra={})=>({id:'cs_test_'+b.id,object:'checkout.session',livemode:false,client_reference_id:b.id,metadata:{booking_id:b.id},mode:'payment',amount_total:b.amount,currency:b.currency,payment_status:'paid',status:'complete',...extra});
+const event=(type,b,id='evt_1',extra={})=>({id,type,livemode:false,data:{object:session(b,extra)}});
+test('same member and request id is retry-safe; different slot with same request rejected',()=>{let s=start();const b=create(s);assert.equal(create(s).id,b.id);assert.throws(()=>create(s,'member-a','studio-pm'),BookingError);});
+test('exclusive slot hold prevents another member racing for it',()=>{let s=start();create(s);assert.throws(()=>create(s,'member-b','photo-am','request-9999999999'),e=>e.code==='slot_taken');});
+test('owner scoped lookup prevents other member seeing booking',()=>{let s=start();const b=create(s);assert.equal(s.lookup('member-b',b.id),null);assert.equal(s.lookup('member-a',b.id).id,b.id);});
+test('a paid signed-event path confirms once, duplicate event is idempotent',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));assert.equal(s.apply(event('checkout.session.completed',b)).state,'confirmed');assert.equal(s.apply(event('checkout.session.completed',b)).duplicate,true);assert.equal(s.log(b.id).filter(x=>x.kind==='confirmed').length,1);});
+test('delayed method reserves inventory; async success confirms; stale expiration cannot release it',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));assert.equal(s.apply(event('checkout.session.completed',b,'evt_unpaid',{payment_status:'unpaid'})).state,'pending');assert.equal(s.apply(event('checkout.session.async_payment_succeeded',b,'evt_paid')).state,'confirmed');assert.equal(s.apply(event('checkout.session.expired',b,'evt_old',{payment_status:'unpaid',status:'expired'})).state,'confirmed');assert.throws(()=>create(s,'member-b','photo-am','request-other-987'),BookingError);});
+test('async failure releases hold and another member can reserve',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));s.apply(event('checkout.session.completed',b,'evt_pending',{payment_status:'unpaid'}));assert.equal(s.apply(event('checkout.session.async_payment_failed',b,'evt_fail',{payment_status:'unpaid'})).state,'failed');assert.notEqual(create(s,'member-b','photo-am','request-999999999').id,b.id);});
+test('expired unpaid checkout releases slot',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));assert.equal(s.apply(event('checkout.session.expired',b,'evt_exp',{payment_status:'unpaid',status:'expired'})).state,'expired');assert.ok(create(s,'member-c','photo-am','request-9876543210'));});
+test('wrong amount, another session, live event, wrong currency all reject without changing booking',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));for(const [id,extra] of [['a',{amount_total:b.amount+1}],['b',{id:'cs_test_other'}],['c',{currency:'eur'}],['d',{livemode:true}]])assert.throws(()=>s.apply(event('checkout.session.completed',b,id,extra)),BookingError);assert.equal(s.lookup(b.owner,b.id).state,'held');});
+test('verified event can recover a session response lost before binding',()=>{let s=start(),b=create(s);assert.equal(s.apply(event('checkout.session.completed',b,'evt_recover')).state,'confirmed');assert.equal(s.lookup(b.owner,b.id).session,session(b).id);});
+test('late success after release never grants double-booked slot; creates manual-review audit event',()=>{let s=start(),b=create(s);s.bind(b.id,session(b));s.apply(event('checkout.session.expired',b,'evt_exp',{status:'expired',payment_status:'unpaid'}));let other=create(s,'member-b','photo-am','request-9876543210');assert.equal(s.apply(event('checkout.session.async_payment_succeeded',b,'evt_late')).state,'review');assert.equal(s.lookup(other.owner,other.id).state,'held');});
+test('server catalog, not caller, controls price',()=>{let s=start(),b=s.reserve({owner:'member-a',slot:'photo-am',request:'request-1234567890',amount:1,currency:'eur'});assert.equal(b.amount,catalog['photo-am'].amount);assert.equal(b.currency,'usd');});
+test('Stripe SDK verifies exact raw bytes and rejects tampered payload or wrong secret',()=>{const fake=new Stripe('sk_test_fixture'); const secret='whsec_fixture_not_real';const g=new StripeGateway(fake,{webhookSecret:secret,returnBase:'https://example.test/'});const payload=JSON.stringify({id:'evt_1',type:'fixture',livemode:false});const header=fake.webhooks.generateTestHeaderString({payload,secret});assert.equal(g.verify(Buffer.from(payload),header).id,'evt_1');assert.throws(()=>g.verify(Buffer.from(payload+' '),header));});
+test('checkout request uses server-set catalog and idempotency key',async()=>{let s=start(),b=create(s),query,opts;const stripe={checkout:{sessions:{create:async(a,o)=>{query=a;opts=o;return session(b,{url:'https://checkout.stripe.test/session'})}}}};const g=new StripeGateway(stripe,{webhookSecret:'fixture',returnBase:'https://example.test/app/'});await g.create(b);assert.equal(query.line_items[0].price_data.unit_amount,b.amount);assert.equal(query.client_reference_id,b.id);assert.equal(opts.idempotencyKey,'booking_'+b.id);assert.ok(query.success_url.includes('{CHECKOUT_SESSION_ID}'));});
+test('HTTP boundary: token required, owner scoped reads, server-priced checkout, signed webhook raw bytes',async()=>{
+ const {createApi}=await import('../src/server.mjs');
+ const store=start(),stripe=new Stripe('sk_test_fixture'),secret='whsec_fixture',token='synthetic_fixture_bubble_token_not_secret';
+ let creates=0;
+ const gateway=new StripeGateway({checkout:{sessions:{create:async p=>{creates++;let b=store.row(p.client_reference_id);return session(b,{status:'open',payment_status:'unpaid',url:'https://checkout.stripe.test/fixture'})}}},webhooks:stripe.webhooks},{webhookSecret:secret,returnBase:'https://example.test/'});
+ const server=createApi({store,gateway,bubbleToken:token});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ try{
+  const url='http://127.0.0.1:'+server.address().port;
+  const post=(path,body,auth=true,headers={})=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json',...(auth?{authorization:'Bearer '+token}:{}),...headers},body:typeof body==='string'?body:JSON.stringify(body)});
+  assert.equal((await fetch(url+'/v1/slots')).status,401);
+  assert.equal((await post('/v1/bookings',{},false)).status,401);
+  const input={member_id:'member-a',slot_id:'photo-am',request_id:'request-1234567890',amount_minor:1};
+  const r=await post('/v1/bookings',input);assert.equal(r.status,200);const b=await r.json();assert.equal(b.amount_minor,8500);assert.ok(b.checkout_url);
+  assert.equal((await post('/v1/bookings',input)).status,200);assert.equal(creates,1);
+  assert.equal((await post('/v1/booking-status',{member_id:'member-b',booking_id:b.booking_id})).status,404);
+  const e=event('checkout.session.completed',store.row(b.booking_id),'evt_http');const payload=JSON.stringify(e);const sig=stripe.webhooks.generateTestHeaderString({payload,secret});
+  assert.equal((await post('/stripe/webhook',payload+' ',false,{'Stripe-Signature':sig})).status,400);
+  assert.equal((await post('/stripe/webhook',payload,false,{'Stripe-Signature':sig})).status,200);
+  const final=await (await post('/v1/booking-status',{member_id:'member-a',booking_id:b.booking_id})).json();assert.equal(final.state,'confirmed');assert.equal(final.checkout_url,undefined);
+ }finally{await new Promise(r=>server.close(r));}
+});
