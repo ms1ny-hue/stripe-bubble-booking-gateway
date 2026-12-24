@@ -12,6 +12,8 @@
 ![Booking lab](docs/booking-lab.svg)
 
 ## Run the interactive lab without accounts
+[Open the live, no-credentials booking lab](https://ms1ny-hue.github.io/stripe-bubble-booking-gateway/). You can use it immediately or run the source locally.
+
 Requires Node.js 22.13+, tested on 26.8.1.
 ```bash
 npm ci
