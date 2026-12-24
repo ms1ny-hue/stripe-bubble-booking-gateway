@@ -85,3 +85,8 @@ Single process SQLite reference only. Before production: authenticated server-on
 - [Bubble Workflow API](https://manual.bubble.io/help-guides/integrations/api/the-bubble-api/the-workflow-api)
 
 Independent educational build by [Agentic Finance HQ](https://agenticfinancehq.com/). No affiliation with or endorsement by Stripe or Bubble. Pair with the existing [Stripe + Bubble planner](https://agenticfinancehq.com/tools/stripe-bubble-planner).
+
+## Related implementation guides
+
+- [Model reservations and capacity](https://agenticfinancehq.com/resources/build-notes#stripe-custom-objects-reservations)
+- [Sell limited-capacity workshops](https://agenticfinancehq.com/resources/build-notes#stripe-payment-links-workshop)
