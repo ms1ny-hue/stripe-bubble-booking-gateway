@@ -28,6 +28,20 @@ if (process.argv[2] === 'server') { // a separate program
   const later = b => b.expires + 600, again = store => store.reserve({owner: 'member-b', slot: 'photo-am', request: 'request-0987654321'});
   test('sweep: validation failure does not prove no page existed; hold stays exclusive', async () => { const {store, b} = held(); const e = Object.assign(new Error('past'), {type: 'StripeInvalidRequestError', param: 'expires_at'}); await sweep({store, now: later(b), gateway: {create: async () => { throw e; }}}); assert.equal(store.row(b.id).state, 'held'); assert.throws(() => again(store)); });
   test('sweep never creates again after the safe retry window', async () => { const {store,b}=held(); let calls=0; const result=await sweep({store,now:b.expires+24*3600,gateway:{create:async()=>{calls++;return page(b);}}}); assert.equal(calls,0);assert.equal(result[0].state,'manual_review');assert.equal(store.row(b.id).state,'held');assert.throws(()=>again(store)); });
+  test('scheduled sweep without now stops retrying an unbound hold older than 23 hours and logs review', async () => {
+    const {store,b}=held();
+    store.db.prepare('UPDATE booking SET expires=? WHERE id=?').run(Math.floor(Date.now()/1000)-24*3600,b.id);
+    let calls=0; const messages=[]; const original=console.error;
+    console.error=(...args)=>messages.push(args.join(' '));
+    try {
+      const result=await sweep({store,gateway:{create:async()=>{calls++;return page(b);},retrieve:async()=>{calls++;return page(b);}}});
+      assert.equal(calls,0);
+      assert.deepEqual(result,[{id:b.id,state:'manual_review'}]);
+      assert.ok(messages.some(message=>message.includes(b.id)));
+      assert.equal(store.row(b.id).state,'held');
+      assert.throws(()=>again(store));
+    } finally {console.error=original;store.db.close();}
+  });
   test('sweep: a page whose answer was lost is found again, and a payment on it counts', async () => { const {store, b} = held(); await sweep({store, now: later(b), gateway: {create: async () => page(b), retrieve: async () => ({...page(b), status: 'complete', payment_status: 'paid'})}}); assert.equal(store.row(b.id).state, 'confirmed'); assert.throws(() => again(store)); });
   test('sweep: a lost “expired” message frees the slot, and Stripe being down frees nothing', async () => { const {store, b} = held(); store.bind(b.id, page(b)); const down = console.error; console.error = () => {}; await sweep({store, now: later(b), gateway: {retrieve: async () => { throw new Error('down'); }}}); console.error = down; assert.equal(store.row(b.id).state, 'held'); await sweep({store, now: later(b), gateway: {retrieve: async () => ({...page(b), status: 'expired'})}}); assert.equal(store.row(b.id).state, 'expired'); });
   test('sweep leaves a hold alone while its page can still be paid', async () => { const {store, b} = held(); assert.deepEqual(await sweep({store, now: b.expires - 60, gateway: {}}), []); assert.equal(store.row(b.id).state, 'held'); });

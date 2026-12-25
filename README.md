@@ -4,7 +4,7 @@ Two people can pay for the same table, room, seat or last item. This repository 
 
 ```bash
 npm ci
-npm test       # 42 tests
+npm test       # 43 tests
 npm run race   # every order of steps, a crowd of 20, and a whole sale
 npm run race:all   # 2.2 million situations of the whole sale, a minute or two
 ```
@@ -104,7 +104,7 @@ Set your shell variable securely before running. The same member and request ID 
 **Failure handling:** A timeout while creating Checkout can mean the provider actually created it. Preserve the hold and retry the same request and Stripe idempotency key; if the retry cannot establish the provider's state, reconcile manually in the sandbox dashboard. Do not release inventory on a local timer, because delayed payment could still succeed. Every five minutes the server looks for holds that should be over and asks Stripe what happened. If no session can be authoritatively identified, the hold is retained for manual reconciliation. A validation failure is not proof that a previous request never created a page. An expired unpaid Stripe event releases a held slot. A pending delayed payment stays reserved until an authoritative outcome. A late payment after release requires staff review. Refunds, disputes and cancellations require separate workflows; they are not treated as automatic release events.
 
 ## Tests and scope boundaries
-`npm test` runs 42 tests. Fourteen cover the gateway itself, including real on-disk-capable SQLite constraints/transactions, duplicate event IDs, cross-member status access, delayed payment, amount/currency/session guards, late success, SDK validation of raw signed fixture bytes, and a real loopback HTTP boundary using an injected synthetic Stripe adapter. Tests make no network calls to Stripe. The sandbox adapter is real but not verified against a live Bubble editor or external Stripe sandbox. Bubble access required sign-in, so nothing was created in Bubble.
+`npm test` runs 43 tests. Fourteen cover the gateway itself, including real on-disk-capable SQLite constraints/transactions, duplicate event IDs, cross-member status access, delayed payment, amount/currency/session guards, late success, SDK validation of raw signed fixture bytes, and a real loopback HTTP boundary using an injected synthetic Stripe adapter. Tests make no network calls to Stripe. The sandbox adapter is real but not verified against a live Bubble editor or external Stripe sandbox. Bubble access required sign-in, so nothing was created in Bubble.
 
 Single process SQLite reference only. Before production: authenticated server-only Bubble workflows with identity binding and authorization, https reverse proxy and rate limits, encrypted secrets and token rotation, database backup/recovery, monitoring/alerts, catalog/time-slot administration, refunds and disputes, retention and privacy review, inventory capacity model and independent security review. Do not use this starter to accept real payments without that additional work.
 
