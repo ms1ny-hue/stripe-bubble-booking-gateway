@@ -4,6 +4,7 @@ import {mkdirSync} from 'node:fs';
 import Stripe from 'stripe';
 import {BookingStore,BookingError,catalog} from './store.mjs';
 import {StripeGateway} from './gateway.mjs';
+import {sweep} from './sweep.mjs';
 
 export function createApi({store,gateway,bubbleToken}){
  if(typeof bubbleToken!=='string'||bubbleToken.length<32)throw Error('BUBBLE_SERVER_TOKEN must be at least 32 characters');
@@ -44,4 +45,5 @@ if(import.meta.url===new URL('file://'+process.argv[1]).href){
  mkdirSync('data',{recursive:true});const store=new BookingStore(BOOKING_DB_PATH);
  const gateway=new StripeGateway(new Stripe(key),{webhookSecret:secret,returnBase:base});
  createApi({store,gateway,bubbleToken:token}).listen(Number(PORT),'127.0.0.1',()=>console.log('Sandbox adapter listening on 127.0.0.1:'+PORT));
+ const look=()=>sweep({store,gateway}).catch(e=>console.error('Sweep failed',e?.code||e?.type||'unknown'));look();setInterval(look,5*60*1000).unref();
 }

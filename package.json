@@ -1,1 +1,21 @@
-{"name":"stripe-bubble-booking-gateway","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node src/server.mjs","test":"node --test test/*.test.mjs","demo":"node src/demo-server.mjs"},"dependencies":{"stripe":"23.4.0"}}
+{
+ "name": "stripe-bubble-booking-gateway",
+ "version": "0.2.0",
+ "private": true,
+ "type": "module",
+ "engines": {
+  "node": ">=22.13"
+ },
+ "scripts": {
+  "start": "node src/server.mjs",
+  "test": "node --test test/*.test.mjs",
+  "demo": "node src/demo-server.mjs",
+  "race": "node race/run.mjs",
+  "hammer": "node tools/hammer.mjs",
+  "stripe-check": "node tools/stripe-key-check.mjs",
+  "race:all": "node race/all.mjs"
+ },
+ "dependencies": {
+  "stripe": "23.4.0"
+ }
+}

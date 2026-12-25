@@ -49,6 +49,8 @@ export class BookingStore {
   return this.transaction(()=>{
    const s=e.data?.object;
    const id=s?.metadata?.booking_id;
+   // Checkout sessions of other products on the same Stripe account land here too. A 404 would make Stripe send them again for days.
+   if(id===undefined&&s?.object==='checkout.session')return {ignored:true};
    if(!safeId(id))throw new BookingError('unknown_booking','Missing booking reference',404);
    let b=this.row(id);
    if(!b)throw new BookingError('unknown_booking','Booking not found',404);
@@ -69,4 +71,8 @@ export class BookingStore {
    return {state:next,duplicate:false};
   });
  }
+ /** Holds and pending payments whose payment page must have ended by now. Each one needs a look at Stripe: a message was lost, or the page was never created. */
+ overdue(now=Math.floor(Date.now()/1000),grace=120){return this.db.prepare("SELECT * FROM booking WHERE state IN ('held','pending') AND expires<?").all(now-grace);}
+ /** Stripe has said that it never created a page for this hold, so nobody can pay on one. */
+ neverOpened(id){return this.transaction(()=>{const b=this.row(id);if(b?.state!=='held'||b.session)return b;this.db.prepare("UPDATE booking SET state='expired' WHERE id=?").run(id);this.append(id,'expired','Stripe has no Checkout session for this hold; slot released');return this.row(id);});}
 }
